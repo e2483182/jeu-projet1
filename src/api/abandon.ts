@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { ErreurHttp } from '../erreurHttp';
 import { cloturerPartie } from '../partie/cloture';
 import { vuePartie } from '../partie/vue';
+import { notifierPartie } from '../partie/evenements';
 import { gameRepository } from '../repository/game';
 
 export const abandonRouter = Router();
@@ -38,6 +39,7 @@ abandonRouter.post('/api/games/:id/resign', (req: Request, res: Response) => {
       fen: game.fen,
       moves: JSON.parse(game.moves) as string[],
     });
+    notifierPartie(game.id);
     return res.status(200).json(vuePartie(terminee));
   } catch (error) {
     if (error instanceof ErreurHttp) {

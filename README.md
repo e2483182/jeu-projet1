@@ -2,12 +2,16 @@
 
 Application web de jeu d'échecs à deux joueurs : une partie privée est créée
 avec un code, puis l'adversaire rejoint avec ce code. Les coups et la position
-de la partie sont stockés dans SQLite. Le navigateur actualise l'état de la
-partie en interrogeant l'API toutes les deux secondes.
+de la partie sont stockés dans SQLite. Le serveur avertit immédiatement les
+joueurs des changements par Server-Sent Events ; une interrogation toutes les
+deux secondes assure la synchronisation si la connexion est interrompue.
 
 ## Choix techniques
 
 - **Express** expose l'API et gère les sessions.
+- **Server-Sent Events** signalent les changements aux participants connectés.
+  Les notifications sont locales au processus ; l'interrogation périodique
+  maintient la synchronisation si plusieurs instances sont utilisées.
 - **React Router en mode framework** rend les pages côté serveur (SSR) et
   hydrate les composants dans le navigateur.
 - **`chess.js`** valide les coups côté serveur. Le frontend l'utilise aussi

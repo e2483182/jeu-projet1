@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Chess } from 'chess.js';
 
 import { utilisateurContext } from '../context';
@@ -42,32 +42,46 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
   const [partie, setPartie] = useState<EtatPartie | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
   const [erreurCoup, setErreurCoup] = useState<string | null>(null);
-  const intervalleRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  async function rafraichirPartie() {
-    try {
-      const reponse = await fetch(`/api/games/${gameId}`);
-      const donnees = await reponse.json();
-      if (!reponse.ok) {
-        setErreur(donnees.error ?? 'Partie introuvable');
-        return;
-      }
-      setErreur(null);
-      setPartie(donnees);
-    } catch {
-      setErreur('Le serveur est injoignable. Réessayez dans un instant.');
-    }
-  }
-
-  // Récupère l'état initial puis interroge périodiquement l'API pour voir les
-  // coups joués par l'adversaire (exigence technique : pas de WebSocket).
   useEffect(() => {
+    let actif = true;
+
+    async function rafraichirPartie() {
+      try {
+        const reponse = await fetch(`/api/games/${gameId}`, { cache: 'no-store' });
+        const donnees = await reponse.json();
+        if (!actif) return;
+        if (!reponse.ok) {
+          setErreur(donnees.error ?? 'Partie introuvable');
+          return;
+        }
+        setErreur(null);
+        setPartie((precedent) => {
+          if (precedent?.gameId === gameId &&
+            (precedent.moves.length > donnees.moves.length ||
+              (precedent.status !== 'WAITING' && donnees.status === 'WAITING') ||
+              (precedent.status !== 'WAITING' && precedent.status !== 'IN_PROGRESS' &&
+                donnees.status === 'IN_PROGRESS'))) {
+            return precedent;
+          }
+          return donnees;
+        });
+      } catch {
+        if (actif) setErreur('Le serveur est injoignable. Réessayez dans un instant.');
+      }
+    }
+
+    setPartie(null);
     rafraichirPartie();
-    intervalleRef.current = setInterval(rafraichirPartie, INTERVALLE_INTERROGATION_MS);
+    const evenements = new EventSource(`/api/games/${gameId}/events`);
+    evenements.addEventListener('open', rafraichirPartie);
+    evenements.addEventListener('changement', rafraichirPartie);
+    const intervalle = setInterval(rafraichirPartie, INTERVALLE_INTERROGATION_MS);
     return () => {
-      if (intervalleRef.current) clearInterval(intervalleRef.current);
+      actif = false;
+      evenements.close();
+      clearInterval(intervalle);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameId]);
 
   async function jouerCoup(from: string, to: string, promotion?: string) {
@@ -84,7 +98,10 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
         return;
       }
       setPartie((precedent) =>
-        precedent
+        precedent && precedent.gameId === gameId &&
+        precedent.moves.length <= donnees.moves.length &&
+        (precedent.status === 'IN_PROGRESS' || precedent.status === 'WAITING' ||
+          donnees.status !== 'IN_PROGRESS')
           ? {
               ...precedent,
               fen: donnees.fen,
