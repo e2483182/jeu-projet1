@@ -19,7 +19,7 @@ function cote(userId: string | null, avant: number | null, apres: number | null)
   };
 }
 
-// Vue renvoyée au client (coup, abandon, interrogation périodique, historique).
+// Vue renvoyée au client (coup, abandon, événement temps réel, historique).
 // `after` reste null tant que la partie n'est pas terminée.
 export function vuePartie(game: GameRow) {
   return {

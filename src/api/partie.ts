@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { gameRepository } from '../repository/game';
+import { gameRepository, type GameRow } from '../repository/game';
 import { vuePartie } from '../partie/vue';
 import { Chess } from 'chess.js';
 import crypto from 'node:crypto';
@@ -21,11 +21,16 @@ roomRouter.post('/api/rooms/create', (req: Request, res: Response) => {
     initialFen
   });
 
+
   res.status(201).json({ gameId: game.id, code: game.code });
 });
 
-// Consultée périodiquement par le client (interrogation périodique, pas de WebSocket)
-// pour afficher les coups de l'adversaire et détecter la fin de partie.
+function estParticipant(userId: string, game: GameRow): boolean {
+  return userId === game.white_player_id ||
+    userId === game.black_player_id ||
+    (game.status === 'WAITING' && userId === game.host_id);
+}
+
 roomRouter.get('/api/games/:id', (req: Request, res: Response) => {
   const userId = req.session?.userId;
   if (!userId) return res.status(401).json({ error: 'Non authentifié' });
@@ -33,14 +38,8 @@ roomRouter.get('/api/games/:id', (req: Request, res: Response) => {
   const game = gameRepository.findById(req.params.id);
   if (!game) return res.status(404).json({ error: 'Partie introuvable' });
 
-  const estParticipant =
-    userId === game.white_player_id ||
-    userId === game.black_player_id ||
-    (game.status === 'WAITING' && userId === game.host_id);
-  if (!estParticipant) return res.status(403).json({ error: "Vous ne participez pas à cette partie" });
+  if (!estParticipant(userId, game)) return res.status(403).json({ error: "Vous ne participez pas à cette partie" });
 
-  // L'adversaire interroge cette route : il y voit le coup, puis le résultat
-  // et les deux classements dès que la partie est terminée.
   res.json({
     ...vuePartie(game),
     code: game.status === 'WAITING' && userId === game.host_id ? game.code : null,

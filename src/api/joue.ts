@@ -3,6 +3,7 @@ import { Chess } from 'chess.js';
 import { ErreurHttp } from '../erreurHttp';
 import { cloturerPartie } from '../partie/cloture';
 import { vuePartie } from '../partie/vue';
+import { publierPartie } from '../partie/socket';
 import { gameRepository } from '../repository/game';
 
 export const moveRouter = Router();
@@ -82,6 +83,7 @@ moveRouter.post('/api/games/:id/moves', (req: Request, res: Response) => {
         fen: chess.fen(),
         moves,
       });
+      publierPartie(req.app, game.id);
       return res.status(200).json({ ...vuePartie(terminee), turn: null });
     } catch (error) {
       if (error instanceof ErreurHttp) {
@@ -97,6 +99,7 @@ moveRouter.post('/api/games/:id/moves', (req: Request, res: Response) => {
   }
 
   const miseAJour = gameRepository.findById(game.id)!;
+  publierPartie(req.app, game.id);
   res.status(200).json({
     ...vuePartie(miseAJour),
     turn: chess.turn() === 'w' ? 'white' : 'black',

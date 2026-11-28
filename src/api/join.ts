@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { gameRepository } from '../repository/game';
 import { userRepository } from '../repository/user';
+import { publierPartie } from '../partie/socket';
 
 export const joinRouter = Router();
 
@@ -43,6 +44,7 @@ joinRouter.post('/api/rooms/join', (req: Request, res: Response) => {
     return res.status(409).json({ error: 'Ce code a déjà été utilisé' });
   }
 
+  publierPartie(req.app, game.id);
   const couleurDuJoueur = userId === whitePlayerId ? 'white' : 'black';
 
   res.status(200).json({

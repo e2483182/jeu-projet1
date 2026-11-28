@@ -2,9 +2,12 @@
 // import() dynamique pour charger le build React Router sans transformer
 // tout le backend (src/, CommonJS) en module ESM. Voir package.json.
 import express from 'express';
+import { createServer } from 'node:http';
 
 const port = process.env.PORT || 3000;
 const app = express();
+const httpServer = createServer(app);
+let initialiserSocketIO;
 
 if (process.env.NODE_ENV === 'production') {
   // En production, le dossier build/client est servi statiquement, et
@@ -15,7 +18,10 @@ if (process.env.NODE_ENV === 'production') {
     express.static('build/client/assets', { immutable: true, maxAge: '1y' }),
   );
   app.use(express.static('build/client', { maxAge: '1h' }));
-  app.use(await import('./build/server/index.js').then((mod) => mod.app));
+  const build = await import('./build/server/index.js');
+  app.use(build.app);
+  initialiserSocketIO = build.initialiserSocketIO;
+  app.locals.socketIO = initialiserSocketIO(httpServer);
 } else {
   // En développement, Vite sert les modules à la volée et recharge à chaud.
   const viteDevServer = await import('vite').then((vite) =>
@@ -25,6 +31,10 @@ if (process.env.NODE_ENV === 'production') {
   app.use(async (req, res, next) => {
     try {
       const source = await viteDevServer.ssrLoadModule('./server/app.ts');
+      if (!initialiserSocketIO) {
+        initialiserSocketIO = source.initialiserSocketIO;
+        app.locals.socketIO = initialiserSocketIO(httpServer);
+      }
       return source.app(req, res, next);
     } catch (erreur) {
       if (erreur instanceof Error) viteDevServer.ssrFixStacktrace(erreur);
@@ -33,4 +43,4 @@ if (process.env.NODE_ENV === 'production') {
   });
 }
 
-app.listen(port, () => console.log(`Serveur démarré sur http://localhost:${port}`));
+httpServer.listen(port, () => console.log(`Serveur démarré sur http://localhost:${port}`));
