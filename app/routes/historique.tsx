@@ -15,8 +15,7 @@ const LIBELLES_RAISON: Record<string, string> = {
   STALEMATE: 'pat',
   DRAW_RULE: 'nulle',
   RESIGNATION: 'abandon',
-  DISCONNECTION: 'déconnexion après 60 secondes',
-};
+  DISCONNECTION: 'abandon',};
 
 interface Classement {
   username: string | null;

@@ -18,7 +18,7 @@ const LIBELLES_RAISON: Record<string, string> = {
   STALEMATE: 'pat',
   DRAW_RULE: 'nulle',
   RESIGNATION: 'abandon',
-  DISCONNECTION: 'déconnexion après 60 secondes',
+  DISCONNECTION: 'abandon',
 };
 
 interface Classement {
@@ -283,7 +283,7 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
           {etatAdversaire?.online
             ? 'en ligne'
             : secondesRestantes !== null
-              ? `hors ligne — fin de partie dans ${secondesRestantes} s`
+              ? `hors ligne — il lui reste ${secondesRestantes} s pour revenir, sinon vous gagnez par abandon`
               : 'hors ligne'}
         </p>
       )}
