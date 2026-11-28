@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Chess } from 'chess.js';
+import { io } from 'socket.io-client';
 
 import { utilisateurContext } from '../context';
 import { Echiquier } from '../components/Echiquier';
 import type { Route } from './+types/partie';
-
-const INTERVALLE_INTERROGATION_MS = 2000;
 
 const LIBELLES_FIN: Record<string, string> = {
   WHITE_WON: 'Les Blancs ont gagné',
@@ -18,6 +17,7 @@ const LIBELLES_RAISON: Record<string, string> = {
   STALEMATE: 'pat',
   DRAW_RULE: 'nulle',
   RESIGNATION: 'abandon',
+  DISCONNECTION: 'déconnexion après 60 secondes',
 };
 
 interface EtatPartie {
@@ -29,6 +29,26 @@ interface EtatPartie {
   moves: string[];
   whitePlayerId: string | null;
   blackPlayerId: string | null;
+  ratings: {
+    white: { username: string | null };
+    black: { username: string | null };
+  };
+}
+
+interface EtatPresence {
+  online: boolean;
+  reconnectDeadline: number | null;
+}
+
+function fusionnerEtatPartie(precedent: EtatPartie | null, suivant: EtatPartie): EtatPartie {
+  if (precedent?.gameId === suivant.gameId &&
+    (precedent.moves.length > suivant.moves.length ||
+      (precedent.status !== 'WAITING' && suivant.status === 'WAITING') ||
+      (precedent.status !== 'WAITING' && precedent.status !== 'IN_PROGRESS' &&
+        suivant.status === 'IN_PROGRESS'))) {
+    return precedent;
+  }
+  return suivant;
 }
 
 export function loader({ context }: Route.LoaderArgs) {
@@ -42,11 +62,14 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
   const [partie, setPartie] = useState<EtatPartie | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
   const [erreurCoup, setErreurCoup] = useState<string | null>(null);
+  const [erreurConnexion, setErreurConnexion] = useState<string | null>(null);
+  const [presence, setPresence] = useState<Record<string, EtatPresence>>({});
+  const [horloge, setHorloge] = useState(Date.now());
 
   useEffect(() => {
     let actif = true;
 
-    async function rafraichirPartie() {
+    async function chargerPartie() {
       try {
         const reponse = await fetch(`/api/games/${gameId}`, { cache: 'no-store' });
         const donnees = await reponse.json();
@@ -56,31 +79,57 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
           return;
         }
         setErreur(null);
-        setPartie((precedent) => {
-          if (precedent?.gameId === gameId &&
-            (precedent.moves.length > donnees.moves.length ||
-              (precedent.status !== 'WAITING' && donnees.status === 'WAITING') ||
-              (precedent.status !== 'WAITING' && precedent.status !== 'IN_PROGRESS' &&
-                donnees.status === 'IN_PROGRESS'))) {
-            return precedent;
-          }
-          return donnees;
-        });
+        setPartie((precedent) => fusionnerEtatPartie(precedent, donnees));
       } catch {
         if (actif) setErreur('Le serveur est injoignable. Réessayez dans un instant.');
       }
     }
 
     setPartie(null);
-    rafraichirPartie();
-    const evenements = new EventSource(`/api/games/${gameId}/events`);
-    evenements.addEventListener('open', rafraichirPartie);
-    evenements.addEventListener('changement', rafraichirPartie);
-    const intervalle = setInterval(rafraichirPartie, INTERVALLE_INTERROGATION_MS);
+    setPresence({});
+    void chargerPartie();
+
+    const socket = io();
+    socket.on('connect', () => {
+      if (!actif) return;
+      setErreurConnexion(null);
+      socket.emit('partie:rejoindre', gameId, (resultat: { error?: string }) => {
+        if (actif && resultat.error) setErreur(resultat.error);
+      });
+    });
+    socket.on('connect_error', () => {
+      if (actif) setErreurConnexion('Connexion au serveur en cours…');
+    });
+    socket.on('disconnect', () => {
+      if (actif) setErreurConnexion('Connexion au serveur interrompue. Reconnexion…');
+    });
+    socket.on('partie:etat', (donnees: EtatPartie) => {
+      if (!actif) return;
+      setPartie((precedent) => fusionnerEtatPartie(precedent, donnees));
+    });
+    socket.on('partie:presence', (donnees: {
+      playerId: string;
+      online: boolean;
+      reconnectDeadline: number | null;
+      remainingMs: number | null;
+    }) => {
+      if (!actif) return;
+      setPresence((precedent) => ({
+        ...precedent,
+        [donnees.playerId]: {
+          online: donnees.online,
+          reconnectDeadline: donnees.remainingMs === null
+            ? donnees.reconnectDeadline
+            : Date.now() + donnees.remainingMs,
+        },
+      }));
+    });
+
+    const horlogeIntervalle = setInterval(() => setHorloge(Date.now()), 1000);
     return () => {
       actif = false;
-      evenements.close();
-      clearInterval(intervalle);
+      socket.disconnect();
+      clearInterval(horlogeIntervalle);
     };
   }, [gameId]);
 
@@ -97,20 +146,21 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
         setErreurCoup(donnees.error ?? 'Coup refusé');
         return;
       }
-      setPartie((precedent) =>
-        precedent && precedent.gameId === gameId &&
-        precedent.moves.length <= donnees.moves.length &&
-        (precedent.status === 'IN_PROGRESS' || precedent.status === 'WAITING' ||
-          donnees.status !== 'IN_PROGRESS')
-          ? {
-              ...precedent,
-              fen: donnees.fen,
-              moves: donnees.moves,
-              status: donnees.status,
-              endReason: donnees.endReason,
-            }
-          : precedent,
-      );
+      setPartie((precedent) => {
+        if (!precedent || precedent.gameId !== gameId ||
+          precedent.moves.length > donnees.moves.length ||
+          (precedent.status !== 'IN_PROGRESS' && precedent.status !== 'WAITING' &&
+            donnees.status === 'IN_PROGRESS')) {
+          return precedent;
+        }
+        return {
+          ...precedent,
+          fen: donnees.fen,
+          moves: donnees.moves,
+          status: donnees.status,
+          endReason: donnees.endReason,
+        };
+      });
     } catch {
       setErreurCoup('Le serveur est injoignable. Réessayez dans un instant.');
     }
@@ -147,6 +197,16 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
   const partieTerminee = partie.status !== 'IN_PROGRESS' && partie.status !== 'WAITING';
   const trait = new Chess(partie.fen).turn();
   const autoriseJouer = !enAttenteAdversaire && !partieTerminee && couleurJoueur === trait;
+  const idAdversaire = utilisateur.id === partie.whitePlayerId
+    ? partie.blackPlayerId
+    : partie.whitePlayerId;
+  const etatAdversaire = idAdversaire ? presence[idAdversaire] : undefined;
+  const nomAdversaire = utilisateur.id === partie.whitePlayerId
+    ? partie.ratings.black.username
+    : partie.ratings.white.username;
+  const secondesRestantes = etatAdversaire?.reconnectDeadline
+    ? Math.max(0, Math.ceil((etatAdversaire.reconnectDeadline - horloge) / 1000))
+    : null;
 
   return (
     <main className="conteneur">
@@ -173,6 +233,17 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
       {!enAttenteAdversaire && !partieTerminee && (
         <p>{autoriseJouer ? "C'est votre tour." : "En attente du coup de l'adversaire…"}</p>
       )}
+      {!enAttenteAdversaire && idAdversaire && (
+        <p aria-live="polite">
+          {nomAdversaire ?? "L'adversaire"} :{' '}
+          {etatAdversaire?.online
+            ? 'en ligne'
+            : secondesRestantes !== null
+              ? `hors ligne — fin de partie dans ${secondesRestantes} s`
+              : 'hors ligne'}
+        </p>
+      )}
+      {erreurConnexion && <p aria-live="polite">{erreurConnexion}</p>}
 
       <Echiquier
         fen={partie.fen}

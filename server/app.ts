@@ -4,6 +4,8 @@ import { RouterContextProvider } from 'react-router';
 import { createApp } from '../src/serveur';
 import { userRepository } from '../src/repository/user';
 import { utilisateurContext } from '../app/context';
+import { attacherSocketIO } from '../src/partie/socket';
+import type { Server as HttpServer } from 'node:http';
 
 declare module 'react-router' {
   interface AppLoadContext {
@@ -28,6 +30,10 @@ const getLoadContext: GetLoadContextFunction = (req) => {
 // L'app Express (API + session) est la même qu'en tests d'intégration ;
 // on y ajoute seulement le gestionnaire React Router pour le rendu des pages.
 export const app = createApp();
+
+export function initialiserSocketIO(httpServer: HttpServer) {
+  return attacherSocketIO(httpServer, app, app.locals.sessionMiddleware);
+}
 
 app.use(
   createRequestHandler({

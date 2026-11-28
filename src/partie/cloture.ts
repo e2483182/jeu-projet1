@@ -5,7 +5,7 @@ import { userRepository } from '../repository/user';
 import { withTransaction } from '../repository/db';
 
 export type StatutFinal = 'WHITE_WON' | 'BLACK_WON' | 'DRAW';
-export type RaisonFin = 'CHECKMATE' | 'STALEMATE' | 'RESIGNATION' | 'DRAW_RULE';
+export type RaisonFin = 'CHECKMATE' | 'STALEMATE' | 'RESIGNATION' | 'DRAW_RULE' | 'DISCONNECTION';
 
 function vainqueurDepuisStatut(status: StatutFinal): Vainqueur {
   if (status === 'WHITE_WON') return 'white';

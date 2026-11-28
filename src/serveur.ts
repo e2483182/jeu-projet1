@@ -20,20 +20,20 @@ export function createApp() {
   }
 
   app.use(express.json());
-  app.use(
-    session({
-      secret: sessionSecret,
-      resave: false,
-      saveUninitialized: false,
-      name: 'jeu_session',
-      cookie: {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: process.env.NODE_ENV === 'production',
-        maxAge: 7 * 24 * 60 * 60 * 1000,
-      },
-    })
-  );
+  const sessionMiddleware = session({
+    secret: sessionSecret,
+    resave: false,
+    saveUninitialized: false,
+    name: 'jeu_session',
+    cookie: {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    },
+  });
+  app.locals.sessionMiddleware = sessionMiddleware;
+  app.use(sessionMiddleware);
 
   app.use(profilRouter);
   app.use(authRouter);
