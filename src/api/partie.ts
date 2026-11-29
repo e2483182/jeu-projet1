@@ -31,8 +31,8 @@ function estParticipant(userId: string, game: GameRow): boolean {
     (game.status === 'WAITING' && userId === game.host_id);
 }
 
-function peutVoirPartie(userId: string, game: GameRow): boolean {
-  return estParticipant(userId, game) || game.status !== 'WAITING';
+function peutVoirPartie(userId: string | undefined, game: GameRow): boolean {
+  return game.status !== 'WAITING' || (userId !== undefined && estParticipant(userId, game));
 }
 
 roomRouter.get('/api/games/:id', (req: Request, res: Response) => {

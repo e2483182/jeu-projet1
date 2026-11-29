@@ -28,20 +28,22 @@ declare module 'socket.io' {
   }
 }
 
-function estParticipant(userId: string | undefined, game: GameRow): boolean {
+function estParticipant(userId: string, game: GameRow): boolean {
   return userId === game.white_player_id ||
     userId === game.black_player_id ||
     (game.status === 'WAITING' && userId === game.host_id);
 }
 
 function peutVoirPartie(userId: string | undefined, game: GameRow): boolean {
-  return estParticipant(userId, game) || game.status !== 'WAITING';
+  return game.status !== 'WAITING' || (userId !== undefined && estParticipant(userId, game));
 }
 
 function etatPour(game: GameRow, userId: string | undefined) {
   return {
     ...vuePartie(game),
-    code: game.status === 'WAITING' && userId === game.host_id ? game.code : null,
+    code: game.status === 'WAITING' && userId !== undefined && userId === game.host_id
+      ? game.code
+      : null,
   };
 }
 
@@ -193,8 +195,8 @@ export function attacherSocketIO(
       await socket.join(gameId);
       partiesParSocket.set(socket.id, gameId);
 
-      const participant = estParticipant(userId, game);
-      if (participant && userId) {
+      const participant = userId !== undefined && estParticipant(userId, game);
+      if (participant) {
         let joueurs = socketsParPartie.get(gameId);
         if (!joueurs) {
           joueurs = new Map();
