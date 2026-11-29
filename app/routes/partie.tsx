@@ -64,6 +64,7 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
   const [erreurCoup, setErreurCoup] = useState<string | null>(null);
   const [erreurConnexion, setErreurConnexion] = useState<string | null>(null);
   const [presence, setPresence] = useState<Record<string, EtatPresence>>({});
+  const [nombreSpectateurs, setNombreSpectateurs] = useState(0);
   const [horloge, setHorloge] = useState(Date.now());
 
   useEffect(() => {
@@ -106,6 +107,9 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
     socket.on('partie:etat', (donnees: EtatPartie) => {
       if (!actif) return;
       setPartie((precedent) => fusionnerEtatPartie(precedent, donnees));
+    });
+    socket.on('partie:spectateurs', (donnees: { count: number }) => {
+      if (actif) setNombreSpectateurs(donnees.count);
     });
     socket.on('partie:presence', (donnees: {
       playerId: string;
@@ -166,14 +170,6 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
     }
   }
 
-  if (!utilisateur) {
-    return (
-      <main className="conteneur">
-        <p className="erreur">Vous devez être connecté pour voir cette partie.</p>
-      </main>
-    );
-  }
-
   if (erreur) {
     return (
       <main className="conteneur">
@@ -191,17 +187,17 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
   }
 
   const couleurJoueur: 'w' | 'b' | null =
-    utilisateur.id === partie.whitePlayerId ? 'w' : utilisateur.id === partie.blackPlayerId ? 'b' : null;
+    utilisateur?.id === partie.whitePlayerId ? 'w' : utilisateur?.id === partie.blackPlayerId ? 'b' : null;
 
   const enAttenteAdversaire = !partie.whitePlayerId || !partie.blackPlayerId;
   const partieTerminee = partie.status !== 'IN_PROGRESS' && partie.status !== 'WAITING';
   const trait = new Chess(partie.fen).turn();
   const autoriseJouer = !enAttenteAdversaire && !partieTerminee && couleurJoueur === trait;
-  const idAdversaire = utilisateur.id === partie.whitePlayerId
+  const idAdversaire = utilisateur?.id === partie.whitePlayerId
     ? partie.blackPlayerId
     : partie.whitePlayerId;
   const etatAdversaire = idAdversaire ? presence[idAdversaire] : undefined;
-  const nomAdversaire = utilisateur.id === partie.whitePlayerId
+  const nomAdversaire = utilisateur?.id === partie.whitePlayerId
     ? partie.ratings.black.username
     : partie.ratings.white.username;
   const secondesRestantes = etatAdversaire?.reconnectDeadline
@@ -211,6 +207,11 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
   return (
     <main className="conteneur">
       <h1>Partie</h1>
+
+      <p aria-live="polite">
+        Spectateurs : {nombreSpectateurs}
+      </p>
+      {couleurJoueur === null && <p className="carte">Mode spectateur — vous suivez la partie sans pouvoir jouer.</p>}
 
       {enAttenteAdversaire && (
         <div className="carte">

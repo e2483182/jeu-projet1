@@ -31,14 +31,20 @@ function estParticipant(userId: string, game: GameRow): boolean {
     (game.status === 'WAITING' && userId === game.host_id);
 }
 
+function peutVoirPartie(userId: string, game: GameRow): boolean {
+  return estParticipant(userId, game) || game.status !== 'WAITING';
+}
+
 roomRouter.get('/api/games/:id', (req: Request, res: Response) => {
   const userId = req.session?.userId;
-  if (!userId) return res.status(401).json({ error: 'Non authentifié' });
 
   const game = gameRepository.findById(req.params.id);
   if (!game) return res.status(404).json({ error: 'Partie introuvable' });
 
-  if (!estParticipant(userId, game)) return res.status(403).json({ error: "Vous ne participez pas à cette partie" });
+  if (!peutVoirPartie(userId, game)) {
+    if (!userId) return res.status(401).json({ error: 'Non authentifié' });
+    return res.status(403).json({ error: "Vous ne participez pas à cette partie" });
+  }
 
   res.json({
     ...vuePartie(game),

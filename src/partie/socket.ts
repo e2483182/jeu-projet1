@@ -24,17 +24,21 @@ interface OptionsSocket {
 
 declare module 'socket.io' {
   interface SocketData {
-    userId: string;
+    userId?: string;
   }
 }
 
-function peutVoirPartie(userId: string, game: GameRow): boolean {
+function estParticipant(userId: string | undefined, game: GameRow): boolean {
   return userId === game.white_player_id ||
     userId === game.black_player_id ||
     (game.status === 'WAITING' && userId === game.host_id);
 }
 
-function etatPour(game: GameRow, userId: string) {
+function peutVoirPartie(userId: string | undefined, game: GameRow): boolean {
+  return estParticipant(userId, game) || game.status !== 'WAITING';
+}
+
+function etatPour(game: GameRow, userId: string | undefined) {
   return {
     ...vuePartie(game),
     code: game.status === 'WAITING' && userId === game.host_id ? game.code : null,
@@ -50,6 +54,7 @@ export function attacherSocketIO(
   const io = new Server(httpServer);
   const delaiDeconnexionMs = options.delaiDeconnexionMs ?? DELAI_DECONNEXION_MS;
   const socketsParPartie = new Map<string, Map<string, Set<string>>>();
+  const spectateursParPartie = new Map<string, Set<string>>();
   const deconnexionsEnAttente = new Map<string, PresenceEnAttente>();
   const partiesParSocket = new Map<string, string>();
 
@@ -67,6 +72,14 @@ export function attacherSocketIO(
     }
   };
   io.engine.use(sessionMiddleware);
+
+  function nombreSpectateurs(gameId: string): number {
+    return spectateursParPartie.get(gameId)?.size ?? 0;
+  }
+
+  function notifierSpectateurs(gameId: string) {
+    io.to(gameId).emit('partie:spectateurs', { count: nombreSpectateurs(gameId) });
+  }
 
   function notifierPresence(gameId: string, userId: string, enLigne: boolean, deadline: number | null) {
     io.to(gameId).emit('partie:presence', {
@@ -91,7 +104,7 @@ export function attacherSocketIO(
     if (deconnexionsEnAttente.has(cle)) return;
 
     const game = gameRepository.findById(gameId);
-    if (!game || game.status !== 'IN_PROGRESS' || !peutVoirPartie(userId, game)) return;
+    if (!game || game.status !== 'IN_PROGRESS' || !estParticipant(userId, game)) return;
 
     const deadline = Date.now() + delaiDeconnexionMs;
     const timer = setTimeout(() => {
@@ -99,7 +112,7 @@ export function attacherSocketIO(
       if (socketsParPartie.get(gameId)?.get(userId)?.size) return;
 
       const partie = gameRepository.findById(gameId);
-      if (!partie || partie.status !== 'IN_PROGRESS' || !peutVoirPartie(userId, partie)) return;
+      if (!partie || partie.status !== 'IN_PROGRESS' || !estParticipant(userId, partie)) return;
       try {
         const terminee = cloturerPartie(gameId, {
           status: userId === partie.white_player_id ? 'BLACK_WON' : 'WHITE_WON',
@@ -120,7 +133,14 @@ export function attacherSocketIO(
     notifierPresence(gameId, userId, false, deadline);
   }
 
-  function retirerSocket(gameId: string, userId: string, socketId: string) {
+  function retirerSocket(gameId: string, userId: string | undefined, socketId: string) {
+    const spectateurs = spectateursParPartie.get(gameId);
+    if (spectateurs?.delete(socketId)) {
+      if (spectateurs.size === 0) spectateursParPartie.delete(gameId);
+      notifierSpectateurs(gameId);
+    }
+
+    if (!userId) return;
     const joueurs = socketsParPartie.get(gameId);
     const sockets = joueurs?.get(userId);
     if (!joueurs || !sockets) return;
@@ -132,15 +152,14 @@ export function attacherSocketIO(
     if (joueurs.size === 0) socketsParPartie.delete(gameId);
 
     const game = gameRepository.findById(gameId);
-    if (!game || game.status !== 'IN_PROGRESS' || !peutVoirPartie(userId, game)) return;
+    if (!game || game.status !== 'IN_PROGRESS' || !estParticipant(userId, game)) return;
 
     demarrerDelai(gameId, userId);
   }
 
   io.use((socket, next) => {
     const userId = (socket.request as SessionRequete).session?.userId;
-    if (!userId) return next(new Error('Non authentifié'));
-    socket.data.userId = userId;
+    if (userId) socket.data.userId = userId;
     next();
   });
 
@@ -174,34 +193,46 @@ export function attacherSocketIO(
       await socket.join(gameId);
       partiesParSocket.set(socket.id, gameId);
 
-      let joueurs = socketsParPartie.get(gameId);
-      if (!joueurs) {
-        joueurs = new Map();
-        socketsParPartie.set(gameId, joueurs);
-      }
-      let sockets = joueurs.get(userId);
-      if (!sockets) {
-        sockets = new Set();
-        joueurs.set(userId, sockets);
-      }
+      const participant = estParticipant(userId, game);
+      if (participant && userId) {
+        let joueurs = socketsParPartie.get(gameId);
+        if (!joueurs) {
+          joueurs = new Map();
+          socketsParPartie.set(gameId, joueurs);
+        }
+        let sockets = joueurs.get(userId);
+        if (!sockets) {
+          sockets = new Set();
+          joueurs.set(userId, sockets);
+        }
 
-      const reconnexion = annulerDelai(gameId, userId);
-      const etaitDeconnecte = sockets.size === 0;
-      sockets.add(socket.id);
-      if (etaitDeconnecte && game.status === 'IN_PROGRESS') {
-        notifierPresence(gameId, userId, true, null);
-      } else if (reconnexion) {
-        notifierPresence(gameId, userId, true, null);
-      }
+        const reconnexion = annulerDelai(gameId, userId);
+        const etaitDeconnecte = sockets.size === 0;
+        sockets.add(socket.id);
+        if (etaitDeconnecte && game.status === 'IN_PROGRESS') {
+          notifierPresence(gameId, userId, true, null);
+        } else if (reconnexion) {
+          notifierPresence(gameId, userId, true, null);
+        }
 
-      if (game.status === 'IN_PROGRESS') {
-        for (const joueurId of [game.white_player_id, game.black_player_id]) {
-          if (joueurId && !socketsParPartie.get(gameId)?.get(joueurId)?.size) {
-            demarrerDelai(gameId, joueurId);
+        if (game.status === 'IN_PROGRESS') {
+          for (const joueurId of [game.white_player_id, game.black_player_id]) {
+            if (joueurId && !socketsParPartie.get(gameId)?.get(joueurId)?.size) {
+              demarrerDelai(gameId, joueurId);
+            }
           }
         }
+      } else if (game.status !== 'WAITING') {
+        let spectateurs = spectateursParPartie.get(gameId);
+        if (!spectateurs) {
+          spectateurs = new Set();
+          spectateursParPartie.set(gameId, spectateurs);
+        }
+        spectateurs.add(socket.id);
+        notifierSpectateurs(gameId);
       }
 
+      socket.emit('partie:spectateurs', { count: nombreSpectateurs(gameId) });
       socket.emit('partie:etat', etatPour(game, userId));
       for (const joueurId of [game.white_player_id, game.black_player_id]) {
         if (!joueurId || joueurId === userId) continue;
@@ -217,6 +248,22 @@ export function attacherSocketIO(
       confirmer?.({});
     });
 
+    for (const evenement of [
+      'partie:coup',
+      'partie:jouer',
+      'partie:move',
+      'partie:abandon',
+      'partie:abandonner',
+      'partie:resign',
+    ]) {
+      socket.on(evenement, (...argumentsRequete: unknown[]) => {
+        const repondre = [...argumentsRequete].reverse()
+          .find((argument) => typeof argument === 'function') as
+          ((resultat: { error: string }) => void) | undefined;
+        repondre?.({ error: 'Cette action doit être effectuée par HTTP' });
+      });
+    }
+
     socket.on('disconnect', () => {
       const gameId = partiesParSocket.get(socket.id);
       if (!gameId) return;
@@ -229,6 +276,7 @@ export function attacherSocketIO(
     for (const attente of deconnexionsEnAttente.values()) clearTimeout(attente.timer);
     deconnexionsEnAttente.clear();
     socketsParPartie.clear();
+    spectateursParPartie.clear();
     partiesParSocket.clear();
     delete app.locals.socketIO;
     delete app.locals.publierPartie;
