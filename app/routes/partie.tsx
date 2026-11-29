@@ -277,7 +277,7 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
       {!enAttenteAdversaire && !partieTerminee && (
         <p>{autoriseJouer ? "C'est votre tour." : "En attente du coup de l'adversaire…"}</p>
       )}
-      {!enAttenteAdversaire && idAdversaire && (
+      {!enAttenteAdversaire && !partieTerminee && idAdversaire && (
         <p aria-live="polite">
           {nomAdversaire ?? "L'adversaire"} :{' '}
           {etatAdversaire?.online
