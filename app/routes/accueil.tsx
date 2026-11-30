@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 
 import { utilisateurContext } from '../context';
 import type { Route } from './+types/accueil';
@@ -129,6 +129,8 @@ export default function Accueil({ loaderData }: Route.ComponentProps) {
       <h1>Échecs en ligne</h1>
       <p>
         Connecté en tant que <strong>{utilisateur.username}</strong> — Elo : {utilisateur.elo}
+        {' · '}
+        <Link to="/historique">Historique</Link>
       </p>
 
       <div className="carte">

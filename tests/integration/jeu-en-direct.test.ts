@@ -227,4 +227,61 @@ describe('Jeu en direct par Socket.IO', () => {
     expect(etatFinal.body.ratings.black.after).toBe(1010);
     expect(etatFinal.body.ratings.white.after).toBe(990);
   });
+
+  it('récits 9 et 10 : temps restant, position retrouvée, puis victoire par abandon', async () => {
+    const delai = 300;
+    const { port } = await creerServeur(delai);
+    const partie = await creerPartieEnCours(port, 'retour');
+    const adversaire = await connecter(port, partie.cookieNoirs);
+    expect(await rejoindre(adversaire, partie.gameId)).toBeUndefined();
+    const joueur = await connecter(port, partie.cookieBlancs);
+    expect(await rejoindre(joueur, partie.gameId)).toBeUndefined();
+
+    const coup = await partie.blancs.post(`/api/games/${partie.gameId}/moves`).send({ from: 'e2', to: 'e4' });
+    expect(coup.status).toBe(200);
+
+    const horsLigne = attendre<{ online: boolean; remainingMs: number }>(
+      adversaire,
+      'partie:presence',
+      (etat) => !etat.online && typeof etat.remainingMs === 'number',
+    );
+    joueur.disconnect();
+    const annonce = await horsLigne;
+    expect(annonce.remainingMs).toBeGreaterThan(0);
+    expect(annonce.remainingMs).toBeLessThanOrEqual(delai);
+
+    const rechargement = await partie.blancs.get(`/api/games/${partie.gameId}`);
+    expect(rechargement.status).toBe(200);
+    expect(rechargement.body.status).toBe('IN_PROGRESS');
+    expect(rechargement.body.moves).toEqual(['e4']);
+    expect(rechargement.body.fen).toBe(coup.body.fen);
+
+    const retour = await connecter(port, partie.cookieBlancs);
+    const etatRestaure = attendre<{ moves: string[]; fen: string; status: string }>(
+      retour,
+      'partie:etat',
+      (etat) => etat.moves.length === 1,
+    );
+    expect(await rejoindre(retour, partie.gameId)).toBeUndefined();
+    expect(await etatRestaure).toMatchObject({
+      status: 'IN_PROGRESS',
+      moves: ['e4'],
+      fen: coup.body.fen,
+    });
+
+    const fin = attendre<{ status: string; endReason: string }>(
+      adversaire,
+      'partie:etat',
+      (etat) => etat.endReason === 'DISCONNECTION',
+    );
+    retour.disconnect();
+    expect(await fin).toMatchObject({ status: 'BLACK_WON', endReason: 'DISCONNECTION' });
+
+    const historique = await partie.noirs.get('/api/me/history');
+    expect(historique.status).toBe(200);
+    expect(historique.body[0].resultat).toBe('victoire');
+    expect(historique.body[0].endReason).toBe('DISCONNECTION');
+    expect(historique.body[0].ratings.black.after).toBe(1010);
+    expect(historique.body[0].ratings.white.after).toBe(990);
+  });
 });

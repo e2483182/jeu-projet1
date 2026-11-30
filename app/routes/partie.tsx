@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import { Chess } from 'chess.js';
 import { io } from 'socket.io-client';
 
@@ -17,8 +18,14 @@ const LIBELLES_RAISON: Record<string, string> = {
   STALEMATE: 'pat',
   DRAW_RULE: 'nulle',
   RESIGNATION: 'abandon',
-  DISCONNECTION: 'déconnexion après 60 secondes',
+  DISCONNECTION: 'abandon',
 };
+
+interface Classement {
+  username: string | null;
+  before: number | null;
+  after: number | null;
+}
 
 interface EtatPartie {
   gameId: string;
@@ -30,9 +37,17 @@ interface EtatPartie {
   whitePlayerId: string | null;
   blackPlayerId: string | null;
   ratings: {
-    white: { username: string | null };
-    black: { username: string | null };
+    white: Classement;
+    black: Classement;
   };
+}
+
+function ligneClassement(etiquette: string, cote: Classement) {
+  const nom = cote.username ?? etiquette;
+  if (cote.before == null || cote.after == null) return `${etiquette} · ${nom}`;
+  const delta = cote.after - cote.before;
+  const signe = delta > 0 ? `+${delta}` : String(delta);
+  return `${etiquette} · ${nom} · ${cote.before} → ${cote.after} (${signe})`;
 }
 
 interface EtatPresence {
@@ -62,6 +77,8 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
   const [partie, setPartie] = useState<EtatPartie | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
   const [erreurCoup, setErreurCoup] = useState<string | null>(null);
+  const [erreurAbandon, setErreurAbandon] = useState<string | null>(null);
+  const [abandonEnCours, setAbandonEnCours] = useState(false);
   const [erreurConnexion, setErreurConnexion] = useState<string | null>(null);
   const [presence, setPresence] = useState<Record<string, EtatPresence>>({});
   const [horloge, setHorloge] = useState(Date.now());
@@ -159,10 +176,32 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
           moves: donnees.moves,
           status: donnees.status,
           endReason: donnees.endReason,
+          ratings: donnees.ratings ?? precedent.ratings,
         };
       });
     } catch {
       setErreurCoup('Le serveur est injoignable. Réessayez dans un instant.');
+    }
+  }
+
+  async function abandonner() {
+    setErreurAbandon(null);
+    setAbandonEnCours(true);
+    try {
+      const reponse = await fetch(`/api/games/${gameId}/resign`, { method: 'POST' });
+      const donnees = await reponse.json();
+      if (!reponse.ok) {
+        setErreurAbandon(donnees.error ?? "Impossible d'abandonner");
+        return;
+      }
+      setPartie((precedent) => fusionnerEtatPartie(precedent, {
+        ...donnees,
+        code: donnees.code ?? precedent?.code ?? null,
+      }));
+    } catch {
+      setErreurAbandon('Le serveur est injoignable. Réessayez dans un instant.');
+    } finally {
+      setAbandonEnCours(false);
     }
   }
 
@@ -227,19 +266,24 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
         <div className="carte">
           <h2>{LIBELLES_FIN[partie.status] ?? partie.status}</h2>
           {partie.endReason && <p>Raison : {LIBELLES_RAISON[partie.endReason] ?? partie.endReason}</p>}
+          <ul className="classements">
+            <li>{ligneClassement('Blancs', partie.ratings.white)}</li>
+            <li>{ligneClassement('Noirs', partie.ratings.black)}</li>
+          </ul>
+          <p><Link to="/historique">Voir l'historique</Link></p>
         </div>
       )}
 
       {!enAttenteAdversaire && !partieTerminee && (
         <p>{autoriseJouer ? "C'est votre tour." : "En attente du coup de l'adversaire…"}</p>
       )}
-      {!enAttenteAdversaire && idAdversaire && (
+      {!enAttenteAdversaire && !partieTerminee && idAdversaire && (
         <p aria-live="polite">
           {nomAdversaire ?? "L'adversaire"} :{' '}
           {etatAdversaire?.online
             ? 'en ligne'
             : secondesRestantes !== null
-              ? `hors ligne — fin de partie dans ${secondesRestantes} s`
+              ? `hors ligne — il lui reste ${secondesRestantes} s pour revenir, sinon vous gagnez par abandon`
               : 'hors ligne'}
         </p>
       )}
@@ -251,6 +295,15 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
         autoriseJouer={autoriseJouer}
         onJouerCoup={jouerCoup}
       />
+
+      {!enAttenteAdversaire && !partieTerminee && couleurJoueur && (
+        <p>
+          <button type="button" className="danger" onClick={abandonner} disabled={abandonEnCours}>
+            {abandonEnCours ? 'Abandon…' : 'Abandonner'}
+          </button>
+        </p>
+      )}
+      {erreurAbandon && <p className="erreur">{erreurAbandon}</p>}
 
       {erreurCoup && <p className="erreur">{erreurCoup}</p>}
 

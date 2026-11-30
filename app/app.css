@@ -67,6 +67,31 @@ button.secondaire {
   font-weight: 600;
 }
 
+button.danger {
+  background: #8a3030;
+}
+
+a {
+  color: #2f6f4f;
+}
+
+.classements {
+  margin: 0.5rem 0 0;
+  padding-left: 1.2rem;
+}
+
+.liste-historique {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.liste-historique li + li {
+  margin-top: 0.75rem;
+}
+
+
+
 .code-partie {
   font-size: 1.5rem;
   font-weight: 700;
