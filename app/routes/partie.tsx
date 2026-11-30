@@ -5,6 +5,7 @@ import { io } from 'socket.io-client';
 
 import { utilisateurContext } from '../context';
 import { Echiquier } from '../components/Echiquier';
+import { BoutonDeconnexion } from '../components/BoutonDeconnexion';
 import type { Route } from './+types/partie';
 
 const LIBELLES_FIN: Record<string, string> = {
@@ -19,6 +20,7 @@ const LIBELLES_RAISON: Record<string, string> = {
   DRAW_RULE: 'nulle',
   RESIGNATION: 'abandon',
   DISCONNECTION: 'abandon',
+  TIMEOUT: 'temps écoulé',
 };
 
 interface Classement {
@@ -36,6 +38,8 @@ interface EtatPartie {
   moves: string[];
   whitePlayerId: string | null;
   blackPlayerId: string | null;
+  clock: { whiteMs: number; blackMs: number; running: 'white' | 'black' | null };
+  clockReceivedAt?: number;
   ratings: {
     white: Classement;
     black: Classement;
@@ -46,7 +50,7 @@ function ligneClassement(etiquette: string, cote: Classement) {
   const nom = cote.username ?? etiquette;
   if (cote.before == null || cote.after == null) return `${etiquette} · ${nom}`;
   const delta = cote.after - cote.before;
-  const signe = delta > 0 ? `+${delta}` : String(delta);
+  const signe = delta < 0 ? `perte de ${Math.abs(delta)}` : delta > 0 ? `+${delta}` : '0';
   return `${etiquette} · ${nom} · ${cote.before} → ${cote.after} (${signe})`;
 }
 
@@ -63,7 +67,12 @@ function fusionnerEtatPartie(precedent: EtatPartie | null, suivant: EtatPartie):
         suivant.status === 'IN_PROGRESS'))) {
     return precedent;
   }
-  return suivant;
+  return { ...suivant, clockReceivedAt: Date.now() };
+}
+
+function formaterTemps(milliseconds: number) {
+  const secondes = Math.ceil(Math.max(0, milliseconds) / 1000);
+  return `${Math.floor(secondes / 60)}:${String(secondes % 60).padStart(2, '0')}`;
 }
 
 export function loader({ context }: Route.LoaderArgs) {
@@ -120,7 +129,7 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
     socket.on('connect_error', (erreurSocket: Error) => {
       if (!actif) return;
       setErreurConnexion(erreurSocket.message === 'Non authentifié'
-        ? 'Connectez-vous pour suivre cette partie en direct.'
+        ? 'Veuillez vous connecter pour suivre cette partie en direct.'
         : 'Connexion au serveur en cours…');
     });
     socket.on('disconnect', () => {
@@ -165,7 +174,7 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
       const reponse = await fetch(`/api/games/${gameId}/moves`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from, to, promotion }),
+        body: JSON.stringify({ from, to, promotion, expectedFen: partie?.fen }),
       });
       const donnees = await reponse.json();
       if (!reponse.ok) {
@@ -187,6 +196,8 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
           status: donnees.status,
           endReason: donnees.endReason,
           ratings: donnees.ratings ?? precedent.ratings,
+          clock: donnees.clock,
+          clockReceivedAt: Date.now(),
         };
       });
     } catch {
@@ -229,6 +240,7 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
   if (erreur) {
     return (
       <main className="conteneur">
+        {utilisateur && <BoutonDeconnexion />}
         <p className="erreur">{erreur}</p>
       </main>
     );
@@ -237,6 +249,7 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
   if (!partie) {
     return (
       <main className="conteneur">
+        {utilisateur && <BoutonDeconnexion />}
         <p>Chargement de la partie…</p>
       </main>
     );
@@ -259,10 +272,19 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
   const secondesRestantes = etatAdversaire?.reconnectDeadline
     ? Math.max(0, Math.ceil((etatAdversaire.reconnectDeadline - horloge) / 1000))
     : null;
+  const ecoule = Math.max(0, horloge - (partie.clockReceivedAt ?? horloge));
+  const tempsBlancs = partie.clock.whiteMs - (partie.clock.running === 'white' ? ecoule : 0);
+  const tempsNoirs = partie.clock.blackMs - (partie.clock.running === 'black' ? ecoule : 0);
 
   return (
     <main className="conteneur">
       <h1>Partie</h1>
+      {utilisateur && <BoutonDeconnexion />}
+      {!enAttenteAdversaire && (
+        <p aria-live="off">
+          Pendule : Blancs : {formaterTemps(tempsBlancs)} · Noirs : {formaterTemps(tempsNoirs)}
+        </p>
+      )}
 
       {partie.status !== 'WAITING' && (
         <div className="carte">
@@ -277,7 +299,7 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
       <p aria-live="polite">
         Spectateurs : {nombreSpectateurs}
       </p>
-      {couleurJoueur === null && <p className="carte">Mode spectateur — vous suivez la partie sans pouvoir jouer.</p>}
+      {couleurJoueur === null && <p className="carte">Mode spectateur : vous suivez la partie sans pouvoir jouer.</p>}
 
       {enAttenteAdversaire && (
         <div className="carte">
@@ -311,7 +333,7 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
           {etatAdversaire?.online
             ? 'en ligne'
             : secondesRestantes !== null
-              ? `hors ligne — il lui reste ${secondesRestantes} s pour revenir, sinon vous gagnez par abandon`
+              ? `hors ligne : il lui reste ${secondesRestantes} s pour revenir, sinon vous gagnez par abandon`
               : 'hors ligne'}
         </p>
       )}

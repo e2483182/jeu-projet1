@@ -4,6 +4,8 @@ import request from 'supertest';
 import { io as clientIO, type Socket as ClientSocket } from 'socket.io-client';
 import { createApp } from '../../src/serveur';
 import { attacherSocketIO } from '../../src/partie/socket';
+import { gameRepository } from '../../src/repository/game';
+import { db } from '../../src/repository/db';
 
 let server: HttpServer | undefined;
 let socketServer: ReturnType<typeof attacherSocketIO> | undefined;
@@ -95,12 +97,12 @@ describe('Jeu en direct par Socket.IO', () => {
   it('authentifie par cookie, diffuse les coups du salon et restaure l’état après reconnexion', async () => {
     const { port } = await creerServeur();
     const partie = await creerPartieEnCours(port, 'coup');
-    const socketHote = await connecter(port, partie.cookieHote);
+    const socketHote = await connecter(port, partie.cookieBlancs);
     const hotePret = attendre<{ gameId: string }>(socketHote, 'partie:etat', (etat) => etat.gameId === partie.gameId);
     expect(await rejoindre(socketHote, partie.gameId)).toBeUndefined();
     await hotePret;
 
-    const socketAdversaire = await connecter(port, partie.cookieInvite);
+    const socketAdversaire = await connecter(port, partie.cookieNoirs);
     const adversairePret = attendre<{ moves: string[] }>(socketAdversaire, 'partie:etat');
     expect(await rejoindre(socketAdversaire, partie.gameId)).toBeUndefined();
     await adversairePret;
@@ -110,14 +112,15 @@ describe('Jeu en direct par Socket.IO', () => {
       'partie:etat',
       (etat) => etat.moves.length === 1,
     );
-    const coup = await partie.blancs.post(`/api/games/${partie.gameId}/moves`).send({ from: 'e2', to: 'e4' });
+    const coup = await partie.blancs.post(`/api/games/${partie.gameId}/moves`)
+      .send({ from: 'e2', to: 'e4', expectedFen: gameRepository.findById(partie.gameId)!.fen });
     expect(coup.status).toBe(200);
     const etatAdverse = await coupsAdverses;
     expect(etatAdverse.moves).toEqual(['e4']);
     expect(etatAdverse.fen).toBe(coup.body.fen);
 
     socketAdversaire.disconnect();
-    const socketReconnexion = await connecter(port, partie.cookieInvite);
+    const socketReconnexion = await connecter(port, partie.cookieNoirs);
     const etatRestaure = attendre<{ fen: string; moves: string[] }>(
       socketReconnexion,
       'partie:etat',
@@ -175,7 +178,7 @@ describe('Jeu en direct par Socket.IO', () => {
       (etat) => etat.moves.length === 1,
     );
     expect((await partie.blancs.post(`/api/games/${partie.gameId}/moves`)
-      .send({ from: 'e2', to: 'e4' })).status).toBe(200);
+      .send({ from: 'e2', to: 'e4', expectedFen: gameRepository.findById(partie.gameId)!.fen })).status).toBe(200);
     expect((await miseAJour).moves).toEqual(['e4']);
 
     expect((await request(`http://127.0.0.1:${port}`)
@@ -283,6 +286,29 @@ describe('Jeu en direct par Socket.IO', () => {
     expect(etatFinal.body.ratings.white.after).toBe(990);
   });
 
+  it('déconnecte un joueur depuis sa session et annonce sa défaite après le délai', async () => {
+    const delai = 300;
+    const { port } = await creerServeur(delai);
+    const partie = await creerPartieEnCours(port, 'logout-partie');
+    const adversaire = await connecter(port, partie.cookieNoirs);
+    expect(await rejoindre(adversaire, partie.gameId)).toBeUndefined();
+    const joueur = await connecter(port, partie.cookieBlancs);
+    expect(await rejoindre(joueur, partie.gameId)).toBeUndefined();
+
+    const horsLigne = attendre<{ online: boolean; remainingMs: number }>(
+      adversaire, 'partie:presence',
+      (etat) => !etat.online && typeof etat.remainingMs === 'number',
+    );
+    const fin = attendre<{ status: string; endReason: string }>(
+      adversaire, 'partie:etat', (etat) => etat.endReason === 'DISCONNECTION',
+    );
+    expect((await partie.blancs.post('/api/logout')).status).toBe(204);
+    const annonce = await horsLigne;
+    expect(annonce.remainingMs).toBeGreaterThan(0);
+    expect(annonce.remainingMs).toBeLessThanOrEqual(delai);
+    expect(await fin).toMatchObject({ status: 'BLACK_WON', endReason: 'DISCONNECTION' });
+  });
+
   it('récits 9 et 10 : temps restant, position retrouvée, puis victoire par abandon', async () => {
     const delai = 300;
     const { port } = await creerServeur(delai);
@@ -292,7 +318,8 @@ describe('Jeu en direct par Socket.IO', () => {
     const joueur = await connecter(port, partie.cookieBlancs);
     expect(await rejoindre(joueur, partie.gameId)).toBeUndefined();
 
-    const coup = await partie.blancs.post(`/api/games/${partie.gameId}/moves`).send({ from: 'e2', to: 'e4' });
+    const coup = await partie.blancs.post(`/api/games/${partie.gameId}/moves`)
+      .send({ from: 'e2', to: 'e4', expectedFen: gameRepository.findById(partie.gameId)!.fen });
     expect(coup.status).toBe(200);
 
     const horsLigne = attendre<{ online: boolean; remainingMs: number }>(
@@ -338,5 +365,89 @@ describe('Jeu en direct par Socket.IO', () => {
     expect(historique.body[0].endReason).toBe('DISCONNECTION');
     expect(historique.body[0].ratings.black.after).toBe(1010);
     expect(historique.body[0].ratings.white.after).toBe(990);
+  });
+
+  it('reprend le délai de déconnexion initial après un redémarrage', async () => {
+    const delai = 500;
+    const { port } = await creerServeur(delai);
+    const partie = await creerPartieEnCours(port, 'redemarrage-delai');
+    const adversaire = await connecter(port, partie.cookieNoirs);
+    await rejoindre(adversaire, partie.gameId);
+    const joueur = await connecter(port, partie.cookieBlancs);
+    await rejoindre(joueur, partie.gameId);
+    const horsLigne = attendre<{ playerId: string; reconnectDeadline: number }>(
+      adversaire, 'partie:presence', (etat) => Boolean(etat.reconnectDeadline),
+    );
+    joueur.disconnect();
+    const annonce = await horsLigne;
+    await new Promise<void>((resolve) => socketServer!.close(() => resolve()));
+    socketServer = undefined;
+    server = undefined;
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const redemarre = await creerServeur(delai);
+    expect(gameRepository.disconnectDeadline(partie.gameId, annonce.playerId)).toBe(annonce.reconnectDeadline);
+    const retourAdversaire = await connecter(redemarre.port, partie.cookieNoirs);
+    const fin = attendre<{ endReason: string; status: string }>(
+      retourAdversaire, 'partie:etat', (etat) => etat.endReason === 'DISCONNECTION',
+    );
+    await rejoindre(retourAdversaire, partie.gameId);
+    expect(await fin).toMatchObject({ status: 'BLACK_WON', endReason: 'DISCONNECTION' });
+    expect(Date.now()).toBeGreaterThanOrEqual(annonce.reconnectDeadline);
+    expect(Date.now() - annonce.reconnectDeadline).toBeLessThan(400);
+  });
+
+  it('ne laisse pas un joueur revenir après un délai expiré pendant l’arrêt', async () => {
+    const { port } = await creerServeur(200);
+    const partie = await creerPartieEnCours(port, 'delai-expire-hors-ligne');
+    const adversaire = await connecter(port, partie.cookieNoirs);
+    await rejoindre(adversaire, partie.gameId);
+    const joueur = await connecter(port, partie.cookieBlancs);
+    await rejoindre(joueur, partie.gameId);
+    const horsLigne = attendre<{ reconnectDeadline: number }>(
+      adversaire, 'partie:presence', (etat) => Boolean(etat.reconnectDeadline),
+    );
+    joueur.disconnect();
+    const annonce = await horsLigne;
+    await new Promise<void>((resolve) => socketServer!.close(() => resolve()));
+    socketServer = undefined;
+    server = undefined;
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, annonce.reconnectDeadline - Date.now()) + 30));
+
+    const redemarre = await creerServeur(200);
+    const retour = await connecter(redemarre.port, partie.cookieBlancs);
+    const etat = attendre<{ status: string; endReason: string }>(retour, 'partie:etat');
+    await rejoindre(retour, partie.gameId);
+    expect(await etat).toMatchObject({ status: 'BLACK_WON', endReason: 'DISCONNECTION' });
+  });
+
+  it('fait continuer la pendule après un redémarrage et clôture la partie côté serveur', async () => {
+    const { port } = await creerServeur(2000);
+    const partie = await creerPartieEnCours(port, 'redemarrage-pendule');
+    const blancs = await connecter(port, partie.cookieBlancs);
+    const noirs = await connecter(port, partie.cookieNoirs);
+    await rejoindre(blancs, partie.gameId);
+    await rejoindre(noirs, partie.gameId);
+    db.prepare('UPDATE games SET black_clock_ms = 400 WHERE id = ?').run(partie.gameId);
+
+    const coup = await partie.blancs.post(`/api/games/${partie.gameId}/moves`)
+      .send({ from: 'e2', to: 'e4', expectedFen: gameRepository.findById(partie.gameId)!.fen });
+    expect(coup.status).toBe(200);
+    expect(coup.body.clock.running).toBe('black');
+    expect(coup.body.clock.blackMs).toBeLessThanOrEqual(400);
+    expect(coup.body.clock.blackMs).toBeGreaterThan(0);
+    expect(coup.body.clock.whiteMs).toBeLessThanOrEqual(300000);
+
+    await new Promise<void>((resolve) => socketServer!.close(() => resolve()));
+    socketServer = undefined;
+    server = undefined;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const redemarre = await creerServeur(2000);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const etat = await request(`http://127.0.0.1:${redemarre.port}`).get(`/api/games/${partie.gameId}`);
+    expect(etat.body.status).toBe('WHITE_WON');
+    expect(etat.body.endReason).toBe('TIMEOUT');
+    expect(etat.body.clock.blackMs).toBe(0);
+    expect(etat.body.clock.running).toBeNull();
   });
 });

@@ -2,6 +2,13 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../src/serveur';
 import { userRepository } from '../../src/repository/user';
+import { gameRepository } from '../../src/repository/game';
+
+function jouer(joueur: ReturnType<typeof request.agent>, gameId: string, from: string, to: string) {
+  return joueur.post(`/api/games/${gameId}/moves`).send({
+    from, to, expectedFen: gameRepository.findById(gameId)!.fen,
+  });
+}
 
 async function creerPartieEnCours(
   app: ReturnType<typeof createApp>,
@@ -122,10 +129,10 @@ describe('Récits 5 et 6 : abandon, résultat, classement et historique', () => 
     });
 
     // Mat du fou : 1.f3 e5 2.g4 Dh4#
-    await blancs.post(`/api/games/${gameId}/moves`).send({ from: 'f2', to: 'f3' });
-    await noirs.post(`/api/games/${gameId}/moves`).send({ from: 'e7', to: 'e5' });
-    await blancs.post(`/api/games/${gameId}/moves`).send({ from: 'g2', to: 'g4' });
-    const mat = await noirs.post(`/api/games/${gameId}/moves`).send({ from: 'd8', to: 'h4' });
+    await jouer(blancs, gameId, 'f2', 'f3');
+    await jouer(noirs, gameId, 'e7', 'e5');
+    await jouer(blancs, gameId, 'g2', 'g4');
+    const mat = await jouer(noirs, gameId, 'd8', 'h4');
 
     expect(mat.status).toBe(200);
     expect(mat.body.status).toBe('BLACK_WON');
@@ -172,7 +179,7 @@ describe('Récits 5 et 6 : abandon, résultat, classement et historique', () => 
     for (let i = 0; i < sequence.length; i += 1) {
       const [from, to] = sequence[i];
       const joueur = i % 2 === 0 ? blancs : noirs;
-      dernier = await joueur.post(`/api/games/${gameId}/moves`).send({ from, to });
+      dernier = await jouer(joueur, gameId, from, to);
       expect(dernier.status, `coup ${from}${to}`).toBe(200);
     }
 

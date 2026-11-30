@@ -4,6 +4,7 @@ import { cloturerPartie } from '../partie/cloture';
 import { vuePartie } from '../partie/vue';
 import { publierPartie } from '../partie/socket';
 import { gameRepository } from '../repository/game';
+import { resoudreEcheance } from '../partie/echeance';
 
 export const abandonRouter = Router();
 
@@ -32,12 +33,19 @@ abandonRouter.post('/api/games/:id/resign', (req: Request, res: Response) => {
     return res.status(403).json({ error: "Vous ne participez pas à cette partie" });
   }
 
+  const termineeParTemps = resoudreEcheance(game.id);
+  if (termineeParTemps) {
+    publierPartie(req.app, game.id);
+    return res.status(409).json({ error: 'Le délai est écoulé', ...vuePartie(termineeParTemps) });
+  }
+
   try {
     const terminee = cloturerPartie(game.id, {
       status: estBlanc ? 'BLACK_WON' : 'WHITE_WON',
       endReason: 'RESIGNATION',
       fen: game.fen,
       moves: JSON.parse(game.moves) as string[],
+      expectedFen: game.fen,
     });
     publierPartie(req.app, game.id);
     return res.status(200).json(vuePartie(terminee));

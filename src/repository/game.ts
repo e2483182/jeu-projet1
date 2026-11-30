@@ -15,6 +15,9 @@ export interface GameRow {
   black_elo_before: number | null;
   white_elo_after: number | null;
   black_elo_after: number | null;
+  white_clock_ms: number;
+  black_clock_ms: number;
+  turn_started_at: number | null;
   created_at: string;
 }
 
@@ -40,6 +43,47 @@ export const gameRepository = {
     return stmt.get(id) as GameRow | undefined;
   },
 
+  saveDisconnectDeadline(gameId: string, userId: string, deadline: number): void {
+    db.prepare(`
+      INSERT INTO game_disconnects (game_id, user_id, deadline) VALUES (?, ?, ?)
+      ON CONFLICT(game_id, user_id) DO NOTHING
+    `).run(gameId, userId, deadline);
+  },
+
+  disconnectDeadline(gameId: string, userId: string): number | undefined {
+    const row = db.prepare('SELECT deadline FROM game_disconnects WHERE game_id = ? AND user_id = ?')
+      .get(gameId, userId) as { deadline: number } | undefined;
+    return row?.deadline;
+  },
+
+  deleteDisconnectDeadline(gameId: string, userId: string): void {
+    db.prepare('DELETE FROM game_disconnects WHERE game_id = ? AND user_id = ?').run(gameId, userId);
+  },
+
+  pendingDisconnects(): { game_id: string; user_id: string; deadline: number }[] {
+    return db.prepare(`
+      SELECT d.game_id, d.user_id, d.deadline
+      FROM game_disconnects d JOIN games g ON g.id = d.game_id
+      WHERE g.status = 'IN_PROGRESS'
+      ORDER BY d.deadline, d.rowid
+    `).all() as { game_id: string; user_id: string; deadline: number }[];
+  },
+
+  nextDisconnect(gameId: string): { user_id: string; deadline: number } | undefined {
+    return db.prepare(`
+      SELECT user_id, deadline FROM game_disconnects
+      WHERE game_id = ? ORDER BY deadline, rowid LIMIT 1
+    `).get(gameId) as { user_id: string; deadline: number } | undefined;
+  },
+
+  inProgress(): GameRow[] {
+    return db.prepare("SELECT * FROM games WHERE status = 'IN_PROGRESS'").all() as GameRow[];
+  },
+
+  clearDisconnectDeadlines(gameId: string): void {
+    db.prepare('DELETE FROM game_disconnects WHERE game_id = ?').run(gameId);
+  },
+
   joinGame(
     gameId: string,
     whitePlayerId: string,
@@ -51,20 +95,21 @@ export const gameRepository = {
       UPDATE games
       SET white_player_id = ?, black_player_id = ?,
           white_elo_before = ?, black_elo_before = ?,
-          status = 'IN_PROGRESS', code_used = 1
+          status = 'IN_PROGRESS', code_used = 1, turn_started_at = ?
       WHERE id = ? AND code_used = 0
     `);
-    const resultat = stmt.run(whitePlayerId, blackPlayerId, whiteElo, blackElo, gameId);
+    const resultat = stmt.run(whitePlayerId, blackPlayerId, whiteElo, blackElo, Date.now(), gameId);
     return Number(resultat.changes) > 0;
   },
 
-  savePosition(gameId: string, fen: string, movesJson: string): boolean {
+  savePosition(gameId: string, expectedFen: string, fen: string, movesJson: string,
+    whiteMs: number, blackMs: number, now: number): boolean {
     const stmt = db.prepare(`
       UPDATE games
-      SET fen = ?, moves = ?
-      WHERE id = ? AND status = 'IN_PROGRESS'
+      SET fen = ?, moves = ?, white_clock_ms = ?, black_clock_ms = ?, turn_started_at = ?
+      WHERE id = ? AND status = 'IN_PROGRESS' AND fen = ?
     `);
-    const resultat = stmt.run(fen, movesJson, gameId);
+    const resultat = stmt.run(fen, movesJson, whiteMs, blackMs, now, gameId, expectedFen);
     return Number(resultat.changes) > 0;
   },
 
@@ -78,12 +123,15 @@ export const gameRepository = {
     blackEloBefore: number;
     whiteEloAfter: number;
     blackEloAfter: number;
+    whiteClockMs: number;
+    blackClockMs: number;
   }): GameRow | undefined {
     const stmt = db.prepare(`
       UPDATE games
       SET fen = ?, moves = ?, status = ?, end_reason = ?,
           white_elo_before = ?, black_elo_before = ?,
-          white_elo_after = ?, black_elo_after = ?
+          white_elo_after = ?, black_elo_after = ?,
+          white_clock_ms = ?, black_clock_ms = ?, turn_started_at = NULL
       WHERE id = ? AND status = 'IN_PROGRESS'
     `);
     const resultat = stmt.run(
@@ -95,6 +143,8 @@ export const gameRepository = {
       fin.blackEloBefore,
       fin.whiteEloAfter,
       fin.blackEloAfter,
+      fin.whiteClockMs,
+      fin.blackClockMs,
       fin.gameId
     );
     if (Number(resultat.changes) === 0) return undefined;

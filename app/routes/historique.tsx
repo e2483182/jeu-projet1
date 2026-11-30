@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
 import { utilisateurContext } from '../context';
+import { BoutonDeconnexion } from '../components/BoutonDeconnexion';
 import type { Route } from './+types/historique';
 
 const LIBELLES_RESULTAT: Record<string, string> = {
@@ -16,6 +17,7 @@ const LIBELLES_RAISON: Record<string, string> = {
   DRAW_RULE: 'nulle',
   RESIGNATION: 'abandon',
   DISCONNECTION: 'abandon',
+  TIMEOUT: 'temps écoulé',
 };
 
 interface Classement {
@@ -35,7 +37,7 @@ function ligneClassement(cote: Classement) {
   const nom = cote.username ?? 'Joueur';
   if (cote.before == null || cote.after == null) return nom;
   const delta = cote.after - cote.before;
-  const signe = delta > 0 ? `+${delta}` : String(delta);
+  const signe = delta < 0 ? `perte de ${Math.abs(delta)}` : delta > 0 ? `+${delta}` : '0';
   return `${nom} · ${cote.before} → ${cote.after} (${signe})`;
 }
 
@@ -85,6 +87,7 @@ export default function Historique({ loaderData }: Route.ComponentProps) {
   return (
     <main className="conteneur">
       <h1>Historique</h1>
+      <BoutonDeconnexion />
       <p><Link to="/">Retour à l'accueil</Link></p>
       {erreur && <p className="erreur">{erreur}</p>}
       {parties === null && !erreur && <p>Chargement de l'historique…</p>}

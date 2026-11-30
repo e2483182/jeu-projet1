@@ -54,4 +54,44 @@ describe('Connexion GitHub', () => {
     expect(reponse.status).toBe(401);
     expect(reponse.body.error).toBe('Non authentifié');
   });
+
+  it('conserve la session quand une nouvelle instance de l’application démarre', async () => {
+    const login = await request(createApp()).post('/api/dev/login').send({ username: 'session-restart' });
+    const cookie = login.headers['set-cookie'][0].split(';')[0];
+    const profil = await request(createApp()).get('/api/me').set('Cookie', cookie);
+    expect(profil.status).toBe(200);
+    expect(profil.body.username).toBe('session-restart');
+  });
+
+  it('connecte un joueur en production HTTP locale avec une session persistante', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('LOCAL_HTTP', '1');
+    vi.stubEnv('GITHUB_CLIENT_ID', 'client-test');
+    vi.stubEnv('GITHUB_CLIENT_SECRET', 'secret-test');
+    vi.stubEnv('GITHUB_CALLBACK_URL', 'http://localhost:3001/auth/github/callback');
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: 'token-test' }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 456, login: 'joueur-local' }), { status: 200 }));
+
+    const navigateur = request.agent(createApp());
+    const debut = await navigateur.get('/auth/github');
+    expect(debut.status).toBe(302);
+    expect(debut.headers['set-cookie'][0]).not.toMatch(/;\s*Secure/i);
+    const etat = new URL(debut.headers.location).searchParams.get('state');
+    const callback = await navigateur.get(`/auth/github/callback?code=test&state=${etat}`);
+    expect(callback.status).toBe(302);
+    const profil = await navigateur.get('/api/me');
+    expect(profil.status).toBe(200);
+    expect(profil.body.username).toBe('joueur-local');
+  });
+
+  it('exige un cookie sécurisé en production hors mode HTTP local', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('LOCAL_HTTP', '0');
+    vi.stubEnv('GITHUB_CLIENT_ID', 'client-test');
+    vi.stubEnv('GITHUB_CALLBACK_URL', 'http://localhost:3001/auth/github/callback');
+    const reponse = await request(createApp()).get('/auth/github');
+    expect(reponse.status).toBe(302);
+    expect(reponse.headers['set-cookie']).toBeUndefined();
+  });
 });

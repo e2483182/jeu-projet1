@@ -1,8 +1,27 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
+import type { Server as SocketServer } from 'socket.io';
 import { userRepository } from '../repository/user';
 
 export const authRouter = Router();
+
+authRouter.post('/api/logout', (req: Request, res: Response, next) => {
+  const sessionId = req.sessionID;
+  req.session.destroy((error) => {
+    if (error) return next(error);
+
+    const io = req.app.locals.socketIO as SocketServer | undefined;
+    if (io) {
+      for (const socket of io.sockets.sockets.values()) {
+        const requete = socket.request as IncomingMessage & { sessionID?: string };
+        if (requete.sessionID === sessionId) socket.disconnect(true);
+      }
+    }
+    res.clearCookie('jeu_session');
+    return res.status(204).end();
+  });
+});
 
 interface GithubUser {
   id: string;
