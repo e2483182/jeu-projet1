@@ -127,36 +127,77 @@ describe('Jeu en direct par Socket.IO', () => {
     expect(await etatRestaure).toMatchObject({ fen: coup.body.fen, moves: ['e4'] });
   });
 
-  it('refuse les connexions anonymes et les spectateurs par Socket.IO et par HTTP', async () => {
+  it('authentifie les spectateurs par cookie et autorise un joueur externe à suivre la partie', async () => {
     const { port } = await creerServeur();
     const partie = await creerPartieEnCours(port, 'spectateur');
-    const reponseLogin = await request(`http://127.0.0.1:${port}`)
-      .post('/api/dev/login')
-      .send({ username: 'socket-spectateur' });
-    const cookieSpectateur = reponseLogin.headers['set-cookie'][0].split(';')[0] as string;
+
+    const joueur = await connecter(port, partie.cookieHote);
+    expect(await rejoindre(joueur, partie.gameId)).toBeUndefined();
+
     const anonyme = clientIO(`http://127.0.0.1:${port}`, {
       forceNew: true,
       reconnection: false,
     });
-    await expect(new Promise((_, reject) => anonyme.once('connect_error', reject))).rejects.toThrow(/authentifié/i);
-    anonyme.close();
+    clients.push(anonyme);
+    await expect(new Promise((_, reject) => anonyme.once('connect_error', reject)))
+      .rejects.toThrow(/authentifié/i);
 
+    const compteSpectateur = request.agent(`http://127.0.0.1:${port}`);
+    const loginSpectateur = await compteSpectateur.post('/api/dev/login')
+      .send({ username: 'socket-spectateur-connecte' });
+    const cookieSpectateur = loginSpectateur.headers['set-cookie'][0].split(';')[0] as string;
     const spectateur = await connecter(port, cookieSpectateur);
-    expect(await rejoindre(spectateur, partie.gameId)).toMatch(/participez/i);
-    spectateur.emit('partie:rejoindre', partie.gameId, { userId: 'identite-usurpee' });
+    const compteApresRejoindre = attendre<{ count: number }>(
+      joueur,
+      'partie:spectateurs',
+      (etat) => etat.count === 1,
+    );
+    const etatInitial = attendre<{ gameId: string }>(
+      spectateur,
+      'partie:etat',
+      (etat) => etat.gameId === partie.gameId,
+    );
+    expect(await rejoindre(spectateur, partie.gameId)).toBeUndefined();
+    await etatInitial;
+    expect((await compteApresRejoindre).count).toBe(1);
+
+    const miseAJour = attendre<{ moves: string[] }>(
+      spectateur,
+      'partie:etat',
+      (etat) => etat.moves.length === 1,
+    );
+    expect((await partie.blancs.post(`/api/games/${partie.gameId}/moves`)
+      .send({ from: 'e2', to: 'e4' })).status).toBe(200);
+    expect((await miseAJour).moves).toEqual(['e4']);
+
     expect((await request(`http://127.0.0.1:${port}`)
-      .get(`/api/games/${partie.gameId}`)).status).toBe(401);
+      .get(`/api/games/${partie.gameId}`)).status).toBe(200);
     expect((await request(`http://127.0.0.1:${port}`)
       .post(`/api/games/${partie.gameId}/moves`).send({ from: 'e2', to: 'e4' })).status).toBe(401);
-    expect((await request.agent(`http://127.0.0.1:${port}`)
+    expect((await request(`http://127.0.0.1:${port}`)
       .post(`/api/games/${partie.gameId}/resign`)).status).toBe(401);
 
-    const httpSpectateur = request.agent(`http://127.0.0.1:${port}`);
-    await httpSpectateur.post('/api/dev/login').send({ username: 'socket-spectateur-http' });
-    expect((await httpSpectateur.get(`/api/games/${partie.gameId}`)).status).toBe(403);
-    expect((await httpSpectateur.post(`/api/games/${partie.gameId}/moves`)
+    expect((await compteSpectateur.get(`/api/games/${partie.gameId}`)).status).toBe(200);
+    expect((await compteSpectateur.post(`/api/games/${partie.gameId}/moves`)
       .send({ from: 'e2', to: 'e4' })).status).toBe(403);
-    expect((await httpSpectateur.post(`/api/games/${partie.gameId}/resign`)).status).toBe(403);
+    expect((await compteSpectateur.post(`/api/games/${partie.gameId}/resign`)).status).toBe(403);
+
+    const refusCoupSocket = await new Promise<{ error: string }>((resolve) => {
+      spectateur.emit('partie:coup', { from: 'e7', to: 'e5' }, resolve);
+    });
+    expect(refusCoupSocket.error).toMatch(/HTTP/i);
+    const refusAbandonSocket = await new Promise<{ error: string }>((resolve) => {
+      spectateur.emit('partie:abandon', resolve);
+    });
+    expect(refusAbandonSocket.error).toMatch(/HTTP/i);
+
+    const compteApresDeconnexion = attendre<{ count: number }>(
+      joueur,
+      'partie:spectateurs',
+      (etat) => etat.count === 0,
+    );
+    spectateur.disconnect();
+    expect((await compteApresDeconnexion).count).toBe(0);
   });
 
   it('garde le joueur en ligne tant qu’un de ses onglets reste connecté', async () => {

@@ -80,7 +80,10 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
   const [erreurAbandon, setErreurAbandon] = useState<string | null>(null);
   const [abandonEnCours, setAbandonEnCours] = useState(false);
   const [erreurConnexion, setErreurConnexion] = useState<string | null>(null);
+  const [copieLienConfirmee, setCopieLienConfirmee] = useState(false);
+  const [erreurCopieLien, setErreurCopieLien] = useState<string | null>(null);
   const [presence, setPresence] = useState<Record<string, EtatPresence>>({});
+  const [nombreSpectateurs, setNombreSpectateurs] = useState(0);
   const [horloge, setHorloge] = useState(Date.now());
 
   useEffect(() => {
@@ -114,8 +117,11 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
         if (actif && resultat.error) setErreur(resultat.error);
       });
     });
-    socket.on('connect_error', () => {
-      if (actif) setErreurConnexion('Connexion au serveur en cours…');
+    socket.on('connect_error', (erreurSocket: Error) => {
+      if (!actif) return;
+      setErreurConnexion(erreurSocket.message === 'Non authentifié'
+        ? 'Connectez-vous pour suivre cette partie en direct.'
+        : 'Connexion au serveur en cours…');
     });
     socket.on('disconnect', () => {
       if (actif) setErreurConnexion('Connexion au serveur interrompue. Reconnexion…');
@@ -123,6 +129,9 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
     socket.on('partie:etat', (donnees: EtatPartie) => {
       if (!actif) return;
       setPartie((precedent) => fusionnerEtatPartie(precedent, donnees));
+    });
+    socket.on('partie:spectateurs', (donnees: { count: number }) => {
+      if (actif) setNombreSpectateurs(donnees.count);
     });
     socket.on('partie:presence', (donnees: {
       playerId: string;
@@ -163,6 +172,7 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
         setErreurCoup(donnees.error ?? 'Coup refusé');
         return;
       }
+
       setPartie((precedent) => {
         if (!precedent || precedent.gameId !== gameId ||
           precedent.moves.length > donnees.moves.length ||
@@ -205,12 +215,15 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
     }
   }
 
-  if (!utilisateur) {
-    return (
-      <main className="conteneur">
-        <p className="erreur">Vous devez être connecté pour voir cette partie.</p>
-      </main>
-    );
+  async function copierLienSpectateur() {
+    setErreurCopieLien(null);
+    setCopieLienConfirmee(false);
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/partie/${gameId}`);
+      setCopieLienConfirmee(true);
+    } catch {
+      setErreurCopieLien('Impossible de copier le lien. Vérifiez les permissions du navigateur.');
+    }
   }
 
   if (erreur) {
@@ -230,17 +243,17 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
   }
 
   const couleurJoueur: 'w' | 'b' | null =
-    utilisateur.id === partie.whitePlayerId ? 'w' : utilisateur.id === partie.blackPlayerId ? 'b' : null;
+    utilisateur?.id === partie.whitePlayerId ? 'w' : utilisateur?.id === partie.blackPlayerId ? 'b' : null;
 
   const enAttenteAdversaire = !partie.whitePlayerId || !partie.blackPlayerId;
   const partieTerminee = partie.status !== 'IN_PROGRESS' && partie.status !== 'WAITING';
   const trait = new Chess(partie.fen).turn();
   const autoriseJouer = !enAttenteAdversaire && !partieTerminee && couleurJoueur === trait;
-  const idAdversaire = utilisateur.id === partie.whitePlayerId
+  const idAdversaire = utilisateur?.id === partie.whitePlayerId
     ? partie.blackPlayerId
     : partie.whitePlayerId;
   const etatAdversaire = idAdversaire ? presence[idAdversaire] : undefined;
-  const nomAdversaire = utilisateur.id === partie.whitePlayerId
+  const nomAdversaire = utilisateur?.id === partie.whitePlayerId
     ? partie.ratings.black.username
     : partie.ratings.white.username;
   const secondesRestantes = etatAdversaire?.reconnectDeadline
@@ -250,6 +263,21 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
   return (
     <main className="conteneur">
       <h1>Partie</h1>
+
+      {partie.status !== 'WAITING' && (
+        <div className="carte">
+          <button type="button" className="secondaire" onClick={copierLienSpectateur}>
+            Copier le lien spectateur
+          </button>
+          {copieLienConfirmee && <p role="status">Lien copié.</p>}
+          {erreurCopieLien && <p className="erreur" role="alert">{erreurCopieLien}</p>}
+        </div>
+      )}
+
+      <p aria-live="polite">
+        Spectateurs : {nombreSpectateurs}
+      </p>
+      {couleurJoueur === null && <p className="carte">Mode spectateur — vous suivez la partie sans pouvoir jouer.</p>}
 
       {enAttenteAdversaire && (
         <div className="carte">

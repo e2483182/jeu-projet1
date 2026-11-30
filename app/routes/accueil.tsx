@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { utilisateurContext } from '../context';
+import { extraireIdentifiantLienSpectateur } from '../utils/lienSpectateur';
 import type { Route } from './+types/accueil';
 
 export function loader({ context }: Route.LoaderArgs) {
@@ -120,6 +121,7 @@ export default function Accueil({ loaderData }: Route.ComponentProps) {
           )}
           {erreurConnexion && <p className="erreur">{erreurConnexion}</p>}
         </div>
+        <OuvrirPartieSpectateur />
       </main>
     );
   }
@@ -154,6 +156,43 @@ export default function Accueil({ loaderData }: Route.ComponentProps) {
         </form>
         {erreurJonction && <p className="erreur">{erreurJonction}</p>}
       </div>
+
+      <OuvrirPartieSpectateur />
     </main>
+  );
+}
+
+function OuvrirPartieSpectateur() {
+  const navigate = useNavigate();
+  const [lien, setLien] = useState('');
+  const [erreur, setErreur] = useState<string | null>(null);
+
+  function ouvrirPartie(evenement: React.FormEvent) {
+    evenement.preventDefault();
+    const gameId = extraireIdentifiantLienSpectateur(lien.trim(), window.location.origin);
+    if (!gameId) {
+      setErreur('Lien invalide. Collez le lien complet d’une partie de ce site.');
+      return;
+    }
+
+    setErreur(null);
+    navigate(`/partie/${gameId}`);
+  }
+
+  return (
+    <div className="carte">
+      <h2>Regarder une partie</h2>
+      <form className="ligne" onSubmit={ouvrirPartie}>
+        <input
+          type="text"
+          placeholder="Lien de la partie"
+          value={lien}
+          onChange={(evenement) => setLien(evenement.target.value)}
+          required
+        />
+        <button type="submit">Ouvrir en spectateur</button>
+      </form>
+      {erreur && <p className="erreur">{erreur}</p>}
+    </div>
   );
 }
