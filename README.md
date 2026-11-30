@@ -10,13 +10,16 @@ serveur renvoie l'état complet de la partie.
 
 - **Express** expose l'API et gère les sessions.
 - **Socket.IO** diffuse les changements dans un salon privé par partie.
-  La connexion réutilise le cookie de session Express ; le serveur vérifie
-  l'identité et l'appartenance à la partie avant d'autoriser l'abonnement.
+  La connexion authentifie l'utilisateur avec le cookie de session Express.
+  Un utilisateur connecté peut regarder une partie en cours sans y participer ;
+  les liens spectateur se copient depuis la page de partie et peuvent être
+  collés sur l'accueil. Les liens sont vérifiés pour ne viser qu'une partie du
+  site courant.
 - Les coups et abandons restent des requêtes HTTP : les règles et autorisations
   sont centralisées dans les routes existantes, puis le résultat est diffusé
   aux sockets du salon. La présence est comptée par joueur (plusieurs onglets
-  sont permis) et le serveur termine la partie après 60 secondes hors ligne.
-  Le navigateur affiche ce délai, mais ne décide pas du résultat.
+  sont permis) et par spectateur. Le serveur termine la partie après 60 secondes
+  hors ligne. Le navigateur affiche ce délai, mais ne décide pas du résultat.
 - **React Router en mode framework** rend les pages côté serveur (SSR) et
   hydrate les composants dans le navigateur.
 - **`chess.js`** valide les coups côté serveur. Le frontend l'utilise aussi

@@ -63,6 +63,8 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
   const [erreur, setErreur] = useState<string | null>(null);
   const [erreurCoup, setErreurCoup] = useState<string | null>(null);
   const [erreurConnexion, setErreurConnexion] = useState<string | null>(null);
+  const [copieLienConfirmee, setCopieLienConfirmee] = useState(false);
+  const [erreurCopieLien, setErreurCopieLien] = useState<string | null>(null);
   const [presence, setPresence] = useState<Record<string, EtatPresence>>({});
   const [nombreSpectateurs, setNombreSpectateurs] = useState(0);
   const [horloge, setHorloge] = useState(Date.now());
@@ -98,8 +100,11 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
         if (actif && resultat.error) setErreur(resultat.error);
       });
     });
-    socket.on('connect_error', () => {
-      if (actif) setErreurConnexion('Connexion au serveur en cours…');
+    socket.on('connect_error', (erreurSocket: Error) => {
+      if (!actif) return;
+      setErreurConnexion(erreurSocket.message === 'Non authentifié'
+        ? 'Connectez-vous pour suivre cette partie en direct.'
+        : 'Connexion au serveur en cours…');
     });
     socket.on('disconnect', () => {
       if (actif) setErreurConnexion('Connexion au serveur interrompue. Reconnexion…');
@@ -150,6 +155,7 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
         setErreurCoup(donnees.error ?? 'Coup refusé');
         return;
       }
+
       setPartie((precedent) => {
         if (!precedent || precedent.gameId !== gameId ||
           precedent.moves.length > donnees.moves.length ||
@@ -167,6 +173,17 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
       });
     } catch {
       setErreurCoup('Le serveur est injoignable. Réessayez dans un instant.');
+    }
+  }
+
+  async function copierLienSpectateur() {
+    setErreurCopieLien(null);
+    setCopieLienConfirmee(false);
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/partie/${gameId}`);
+      setCopieLienConfirmee(true);
+    } catch {
+      setErreurCopieLien('Impossible de copier le lien. Vérifiez les permissions du navigateur.');
     }
   }
 
@@ -207,6 +224,16 @@ export default function Partie({ loaderData, params }: Route.ComponentProps) {
   return (
     <main className="conteneur">
       <h1>Partie</h1>
+
+      {partie.status !== 'WAITING' && (
+        <div className="carte">
+          <button type="button" className="secondaire" onClick={copierLienSpectateur}>
+            Copier le lien spectateur
+          </button>
+          {copieLienConfirmee && <p role="status">Lien copié.</p>}
+          {erreurCopieLien && <p className="erreur" role="alert">{erreurCopieLien}</p>}
+        </div>
+      )}
 
       <p aria-live="polite">
         Spectateurs : {nombreSpectateurs}

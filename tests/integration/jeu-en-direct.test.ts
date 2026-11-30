@@ -127,14 +127,26 @@ describe('Jeu en direct par Socket.IO', () => {
     expect(await etatRestaure).toMatchObject({ fen: coup.body.fen, moves: ['e4'] });
   });
 
-  it('autorise les spectateurs anonymes à suivre en direct et compte les spectateurs', async () => {
+  it('authentifie les spectateurs par cookie et autorise un joueur externe à suivre la partie', async () => {
     const { port } = await creerServeur();
     const partie = await creerPartieEnCours(port, 'spectateur');
 
     const joueur = await connecter(port, partie.cookieHote);
     expect(await rejoindre(joueur, partie.gameId)).toBeUndefined();
 
-    const spectateur = await connecter(port);
+    const anonyme = clientIO(`http://127.0.0.1:${port}`, {
+      forceNew: true,
+      reconnection: false,
+    });
+    clients.push(anonyme);
+    await expect(new Promise((_, reject) => anonyme.once('connect_error', reject)))
+      .rejects.toThrow(/authentifié/i);
+
+    const compteSpectateur = request.agent(`http://127.0.0.1:${port}`);
+    const loginSpectateur = await compteSpectateur.post('/api/dev/login')
+      .send({ username: 'socket-spectateur-connecte' });
+    const cookieSpectateur = loginSpectateur.headers['set-cookie'][0].split(';')[0] as string;
+    const spectateur = await connecter(port, cookieSpectateur);
     const compteApresRejoindre = attendre<{ count: number }>(
       joueur,
       'partie:spectateurs',
@@ -165,12 +177,10 @@ describe('Jeu en direct par Socket.IO', () => {
     expect((await request(`http://127.0.0.1:${port}`)
       .post(`/api/games/${partie.gameId}/resign`)).status).toBe(401);
 
-    const joueurExterne = request.agent(`http://127.0.0.1:${port}`);
-    await joueurExterne.post('/api/dev/login').send({ username: 'joueur-externe-spectateur' });
-    expect((await joueurExterne.get(`/api/games/${partie.gameId}`)).status).toBe(200);
-    expect((await joueurExterne.post(`/api/games/${partie.gameId}/moves`)
+    expect((await compteSpectateur.get(`/api/games/${partie.gameId}`)).status).toBe(200);
+    expect((await compteSpectateur.post(`/api/games/${partie.gameId}/moves`)
       .send({ from: 'e2', to: 'e4' })).status).toBe(403);
-    expect((await joueurExterne.post(`/api/games/${partie.gameId}/resign`)).status).toBe(403);
+    expect((await compteSpectateur.post(`/api/games/${partie.gameId}/resign`)).status).toBe(403);
 
     const refusCoupSocket = await new Promise<{ error: string }>((resolve) => {
       spectateur.emit('partie:coup', { from: 'e7', to: 'e5' }, resolve);

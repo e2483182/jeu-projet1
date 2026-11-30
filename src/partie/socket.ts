@@ -161,7 +161,8 @@ export function attacherSocketIO(
 
   io.use((socket, next) => {
     const userId = (socket.request as SessionRequete).session?.userId;
-    if (userId) socket.data.userId = userId;
+    if (!userId) return next(new Error('Non authentifié'));
+    socket.data.userId = userId;
     next();
   });
 
