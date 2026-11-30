@@ -41,16 +41,36 @@ db.exec(`
     FOREIGN KEY(white_player_id) REFERENCES users(id),
     FOREIGN KEY(black_player_id) REFERENCES users(id)
   );
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    sid TEXT PRIMARY KEY,
+    data TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS game_disconnects (
+    game_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    deadline INTEGER NOT NULL,
+    PRIMARY KEY (game_id, user_id),
+    FOREIGN KEY (game_id) REFERENCES games(id)
+  );
 `);
 
 // Bases déjà créées avant le récit 6 : les colonnes de classement sont ajoutées
 // sans recréer la table (CREATE TABLE IF NOT EXISTS ne les ajouterait pas).
-for (const colonne of ['white_elo_before', 'black_elo_before', 'white_elo_after', 'black_elo_after']) {
+for (const colonne of ['white_elo_before', 'black_elo_before', 'white_elo_after', 'black_elo_after',
+  'white_clock_ms', 'black_clock_ms', 'turn_started_at']) {
   const existantes = db.prepare('PRAGMA table_info(games)').all() as { name: string }[];
   if (!existantes.some((c) => c.name === colonne)) {
-    db.exec(`ALTER TABLE games ADD COLUMN ${colonne} INTEGER`);
+    const defaut = colonne.endsWith('_clock_ms') ? ' DEFAULT 300000' : '';
+    db.exec(`ALTER TABLE games ADD COLUMN ${colonne} INTEGER${defaut}`);
   }
 }
+db.prepare(`
+  UPDATE games SET turn_started_at = ?
+  WHERE status = 'IN_PROGRESS' AND turn_started_at IS NULL
+`).run(Date.now());
 
 export function withTransaction<T>(action: () => T): T {
   db.exec('BEGIN IMMEDIATE');

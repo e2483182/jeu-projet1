@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { utilisateurContext } from '../context';
+import { BoutonDeconnexion } from '../components/BoutonDeconnexion';
 import { extraireIdentifiantLienSpectateur } from '../utils/lienSpectateur';
 import type { Route } from './+types/accueil';
 
@@ -130,10 +131,11 @@ export default function Accueil({ loaderData }: Route.ComponentProps) {
     <main className="conteneur">
       <h1>Échecs en ligne</h1>
       <p>
-        Connecté en tant que <strong>{utilisateur.username}</strong> — Elo : {utilisateur.elo}
+        Connecté en tant que <strong>{utilisateur.username}</strong> · Elo : {utilisateur.elo}
         {' · '}
         <Link to="/historique">Historique</Link>
       </p>
+      <BoutonDeconnexion />
 
       <div className="carte">
         <h2>Créer une partie privée</h2>

@@ -28,6 +28,8 @@ jobs:
         run: npm test
       - name: Check types
         run: npm run typecheck
+      - name: Check server types
+        run: npx tsc -p tsconfig.json --noEmit
       - name: Build application
         run: npm run build
 

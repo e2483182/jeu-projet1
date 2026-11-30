@@ -1,5 +1,6 @@
 import { GameRow } from '../repository/game';
 import { userRepository } from '../repository/user';
+import { etatPendule } from './pendule';
 
 export type ResultatJoueur = 'victoire' | 'defaite' | 'nulle';
 
@@ -30,6 +31,7 @@ export function vuePartie(game: GameRow) {
     moves: JSON.parse(game.moves) as string[],
     whitePlayerId: game.white_player_id,
     blackPlayerId: game.black_player_id,
+    clock: etatPendule(game),
     ratings: {
       white: cote(game.white_player_id, game.white_elo_before, game.white_elo_after),
       black: cote(game.black_player_id, game.black_elo_before, game.black_elo_after),

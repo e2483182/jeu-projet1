@@ -8,6 +8,7 @@ import { profilRouter } from './api/profil';
 import { abandonRouter } from './api/abandon';
 import { historiqueRouter } from './api/historique';
 import { devAuthRouter } from './api/devAuth';
+import { SQLiteSessionStore } from './repository/session';
 
 // Construit l'application Express sans la démarrer, pour pouvoir la réutiliser
 // telle quelle dans les tests d'intégration (voir tests/integration).
@@ -22,13 +23,14 @@ export function createApp() {
   app.use(express.json());
   const sessionMiddleware = session({
     secret: sessionSecret,
+    store: new SQLiteSessionStore(),
     resave: false,
     saveUninitialized: false,
     name: 'jeu_session',
     cookie: {
       httpOnly: true,
       sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
+      secure: process.env.NODE_ENV === 'production' && process.env.LOCAL_HTTP !== '1',
       maxAge: 7 * 24 * 60 * 60 * 1000,
     },
   });
