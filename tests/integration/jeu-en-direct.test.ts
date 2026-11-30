@@ -131,8 +131,10 @@ describe('Jeu en direct par Socket.IO', () => {
     const { port } = await creerServeur();
     const partie = await creerPartieEnCours(port, 'spectateur');
 
-    const joueur = await connecter(port, partie.cookieHote);
-    expect(await rejoindre(joueur, partie.gameId)).toBeUndefined();
+    const joueurBlanc = await connecter(port, partie.cookieBlancs);
+    expect(await rejoindre(joueurBlanc, partie.gameId)).toBeUndefined();
+    const joueurNoir = await connecter(port, partie.cookieNoirs);
+    expect(await rejoindre(joueurNoir, partie.gameId)).toBeUndefined();
 
     const anonyme = clientIO(`http://127.0.0.1:${port}`, {
       forceNew: true,
@@ -147,8 +149,13 @@ describe('Jeu en direct par Socket.IO', () => {
       .send({ username: 'socket-spectateur-connecte' });
     const cookieSpectateur = loginSpectateur.headers['set-cookie'][0].split(';')[0] as string;
     const spectateur = await connecter(port, cookieSpectateur);
-    const compteApresRejoindre = attendre<{ count: number }>(
-      joueur,
+    const compteBlancs = attendre<{ count: number }>(
+      joueurBlanc,
+      'partie:spectateurs',
+      (etat) => etat.count === 1,
+    );
+    const compteNoirs = attendre<{ count: number }>(
+      joueurNoir,
       'partie:spectateurs',
       (etat) => etat.count === 1,
     );
@@ -159,7 +166,8 @@ describe('Jeu en direct par Socket.IO', () => {
     );
     expect(await rejoindre(spectateur, partie.gameId)).toBeUndefined();
     await etatInitial;
-    expect((await compteApresRejoindre).count).toBe(1);
+    expect((await compteBlancs).count).toBe(1);
+    expect((await compteNoirs).count).toBe(1);
 
     const miseAJour = attendre<{ moves: string[] }>(
       spectateur,
@@ -191,13 +199,19 @@ describe('Jeu en direct par Socket.IO', () => {
     });
     expect(refusAbandonSocket.error).toMatch(/HTTP/i);
 
-    const compteApresDeconnexion = attendre<{ count: number }>(
-      joueur,
+    const compteBlancsApresDeconnexion = attendre<{ count: number }>(
+      joueurBlanc,
+      'partie:spectateurs',
+      (etat) => etat.count === 0,
+    );
+    const compteNoirsApresDeconnexion = attendre<{ count: number }>(
+      joueurNoir,
       'partie:spectateurs',
       (etat) => etat.count === 0,
     );
     spectateur.disconnect();
-    expect((await compteApresDeconnexion).count).toBe(0);
+    expect((await compteBlancsApresDeconnexion).count).toBe(0);
+    expect((await compteNoirsApresDeconnexion).count).toBe(0);
   });
 
   it('garde le joueur en ligne tant qu’un de ses onglets reste connecté', async () => {
