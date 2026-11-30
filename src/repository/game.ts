@@ -76,8 +76,21 @@ export const gameRepository = {
     `).get(gameId) as { user_id: string; deadline: number } | undefined;
   },
 
-  inProgress(): GameRow[] {
-    return db.prepare("SELECT * FROM games WHERE status = 'IN_PROGRESS'").all() as GameRow[];
+  inProgress(): { id: string; white_player_id: string | null; black_player_id: string | null }[] {
+    return db.prepare(`
+      SELECT id, white_player_id, black_player_id FROM games WHERE status = 'IN_PROGRESS'
+    `).all().map((row) => {
+      if (typeof row.id !== 'string' ||
+        (row.white_player_id !== null && typeof row.white_player_id !== 'string') ||
+        (row.black_player_id !== null && typeof row.black_player_id !== 'string')) {
+        throw new Error('Données invalides pour une partie en cours');
+      }
+      return {
+        id: row.id,
+        white_player_id: row.white_player_id,
+        black_player_id: row.black_player_id,
+      };
+    });
   },
 
   clearDisconnectDeadlines(gameId: string): void {
